@@ -1,0 +1,10 @@
+{
+  "projects": [
+    {
+      "name": "example",
+      "path": "/absolute/path/to/your/repo",
+      "ledger": "DEFERRED_VERIFICATION.md",
+      "enabled": false
+    }
+  ]
+}

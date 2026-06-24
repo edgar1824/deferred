@@ -13,6 +13,19 @@ set -uo pipefail
 # Self-locating: this script's real dir (works from any clone location, and when
 # systemd ExecStart points at it). Override with DV_HOME.
 DV_HOME="${DV_HOME:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)}"
+
+# Load persisted preferences (config.env) at LOW precedence — an explicit env value
+# wins over the file. This is the ONLY channel by which a `deferred editor` choice
+# (DV_OPENER) reaches this scheduled run: a systemd --user service inherits none of
+# your shell environment, so an exported var in .zshrc would be invisible here.
+if [[ -f "$DV_HOME/config.env" ]]; then
+  while IFS='=' read -r _k _v; do
+    [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue   # skip comments / blanks
+    [[ -n "${!_k:-}" ]] && continue                        # env already set → keep it
+    export "$_k=$_v"
+  done < "$DV_HOME/config.env"
+fi
+
 REGISTRY="$DV_HOME/registry.json"
 SETTINGS="$DV_HOME/readonly-settings.json"
 PROMPT_TMPL="$DV_HOME/check-prompt.md"
@@ -123,6 +136,7 @@ if ! command -v systemd-run >/dev/null 2>&1 || ! systemd-run --user --collect \
       --setenv=XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-}" \
       --setenv=DV_NOTIFY_WAIT="${DV_NOTIFY_WAIT:-3600}" \
       --setenv=DV_NOTIFY_CMD="${DV_NOTIFY_CMD:-}" \
+      --setenv=DV_OPENER="${DV_OPENER:-}" \
       --setenv=DV_TERMINAL="${DV_TERMINAL:-}" \
       --setenv=DV_TERMINAL_GEOMETRY="${DV_TERMINAL_GEOMETRY:-}" \
       --setenv=PATH="${PATH}" \

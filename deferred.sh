@@ -21,9 +21,24 @@ set -uo pipefail
 # Self-locating: this script's real dir (resolves the ~/.local/bin/deferred
 # symlink and works from any clone location). Override with DV_HOME.
 DV_HOME="${DV_HOME:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)}"
+
+# Load persisted preferences (config.env) at LOW precedence — an explicit
+# environment value (e.g. `DV_OPENER=idea deferred …`) always wins over the file.
+# config.env is machine-local (git-ignored); `deferred editor` writes DV_OPENER here.
+# The systemd --user timer doesn't inherit your shell env, so this file is the only
+# way a persisted preference reaches the scheduled daily run.
+if [[ -f "$DV_HOME/config.env" ]]; then
+  while IFS='=' read -r _k _v; do
+    [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue   # skip comments / blanks
+    [[ -n "${!_k:-}" ]] && continue                        # env already set → keep it
+    export "$_k=$_v"
+  done < "$DV_HOME/config.env"
+fi
+
 REGISTRY="$DV_HOME/registry.json"
 SETTINGS="$DV_HOME/readonly-settings.json"
 PROMPT_TMPL="$DV_HOME/check-prompt.md"
+CONFIG="$DV_HOME/config.env"
 CLAUDE="${CLAUDE_BIN:-$HOME/.local/bin/claude}"
 MODEL="${DV_MODEL:-claude-sonnet-4-6}"
 
@@ -40,6 +55,7 @@ usage:
   deferred [<project>] reopen <n>   mark item <n> open again
   deferred [<project>] rm <n>       delete item <n>   (-y skips confirmation)
   deferred [<project>] notify-test  fire a test desktop notification (preview the buttons)
+  deferred editor [<name>]          editor the notification buttons open in (vscode|jetbrains|webstorm|idea|…|reset)
   deferred list                     list registered projects
   deferred -h | --help
 
@@ -49,7 +65,76 @@ The quick view is instant and free; --probe spawns the read-only agent.
 
 status   open = awaiting your verify · verified = confirmed
 method   auto = read-only pass/fail · proxy = signal detectable, then manual test · manual = needs db/auth/local
+editor   how report/ledger open from the notification — default auto (VS Code if present)
 EOF
+}
+
+# --- persisted preferences (config.env) ---------------------------------------
+# config.env is a flat `KEY=value` file holding DV_* knobs (DV_OPENER, DV_MODEL,
+# DV_TERMINAL, …). These helpers upsert a single key atomically.
+config_get() {  # $1=key -> value from the file (empty if absent)
+  [[ -f "$CONFIG" ]] || return 0
+  awk -F= -v k="$1" '$1==k { sub(/^[^=]*=/, ""); print; exit }' "$CONFIG"
+}
+config_set() {  # $1=key $2=value -> replace-or-append, atomic
+  local k="$1" v="$2" tmp; tmp="$(mktemp "${CONFIG}.XXXXXX")" || die "mktemp failed"
+  { [[ -f "$CONFIG" ]] && grep -v -E "^${k}=" "$CONFIG"; printf '%s=%s\n' "$k" "$v"; } > "$tmp"
+  mv "$tmp" "$CONFIG"
+}
+config_unset() {  # $1=key -> drop the line, atomic
+  local k="$1" tmp; [[ -f "$CONFIG" ]] || return 0
+  tmp="$(mktemp "${CONFIG}.XXXXXX")" || die "mktemp failed"
+  grep -v -E "^${k}=" "$CONFIG" > "$tmp" || true
+  mv "$tmp" "$CONFIG"
+}
+
+# Map a friendly editor token to a launcher command. Specific names (webstorm,
+# subl, zed, an absolute path) pass through verbatim; only the vendor umbrellas
+# resolve. "jetbrains" picks the first JetBrains launcher actually on $PATH.
+resolve_editor() {  # $1=token -> command (may not exist on $PATH yet)
+  local c
+  case "${1,,}" in
+    vscode|vs-code|code) echo "code" ;;
+    intellij|idea)       echo "idea" ;;
+    jetbrains|jb)
+      for c in idea webstorm pycharm phpstorm goland clion rubymine rider datagrip rustrover idea-ce pycharm-ce; do
+        command -v "$c" >/dev/null 2>&1 && { echo "$c"; return; }
+      done
+      echo "idea" ;;          # none installed — sane default; caller warns
+    *) echo "$1" ;;
+  esac
+}
+
+cmd_editor() {  # $1 = token | "" (show) | reset/default/auto (clear)
+  local tok="$1" cur resolved
+  cur="$(config_get DV_OPENER)"
+  if [[ -z "$tok" ]]; then
+    if [[ -n "$cur" ]]; then
+      echo "editor: $cur  (persisted in config.env)"
+      command -v "$cur" >/dev/null 2>&1 || echo "  ⚠ '$cur' is not on \$PATH right now"
+    elif command -v code >/dev/null 2>&1; then
+      echo "editor: auto → code (VS Code detected)"
+    else
+      echo "editor: auto (no DV_OPENER set; uses your system text/plain handler)"
+    fi
+    echo "  set with: deferred editor <vscode|jetbrains|webstorm|idea|pycharm|…|reset>"
+    return 0
+  fi
+  case "${tok,,}" in
+    default|reset|auto|unset|clear)
+      config_unset DV_OPENER
+      echo "editor: reset to auto (VS Code if present, else your system text editor)"
+      return 0 ;;
+  esac
+  resolved="$(resolve_editor "$tok")"
+  config_set DV_OPENER "$resolved"
+  if command -v "$resolved" >/dev/null 2>&1; then
+    echo "editor → $resolved  (saved; the daily notification's report/ledger buttons will use it)"
+  else
+    echo "editor → $resolved  (saved, but '$resolved' isn't on \$PATH yet)"
+    [[ "${tok,,}" =~ ^(jetbrains|jb)$ ]] && \
+      echo "  no JetBrains launcher found — install one, then in Toolbox: Settings → 'Generate shell scripts', or name it directly (deferred editor webstorm)"
+  fi
 }
 
 [[ -f "$REGISTRY" ]] || die "no registry at $REGISTRY"
@@ -68,7 +153,7 @@ for a in "$@"; do
   esac
 done
 
-is_verb() { case "$1" in list|ls|verify|reopen|rm|notify-test) return 0 ;; *) return 1 ;; esac; }
+is_verb() { case "$1" in list|ls|verify|reopen|rm|notify-test|editor) return 0 ;; *) return 1 ;; esac; }
 
 NAME=""; VERB=""; VARG=""; EXTRA=0
 if [[ ${#POS[@]} -gt 0 ]] && is_verb "${POS[0]}"; then
@@ -92,6 +177,7 @@ list_projects() {
 }
 
 case "$VERB" in list|ls) list_projects; exit 0 ;; esac
+case "$VERB" in editor)  cmd_editor "$VARG"; exit $? ;; esac   # global setting; no project needed
 
 # --- resolve which project ---
 if [[ -z "$NAME" ]]; then
@@ -196,6 +282,7 @@ fire_notify_test() {
     --setenv=XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-}" \
     --setenv=DV_NOTIFY_WAIT="${DV_NOTIFY_WAIT:-300}" \
     --setenv=DV_NOTIFY_CMD="${DV_NOTIFY_CMD:-}" \
+    --setenv=DV_OPENER="${DV_OPENER:-}" \
     --setenv=DV_TERMINAL="${DV_TERMINAL:-}" \
     --setenv=DV_TERMINAL_GEOMETRY="${DV_TERMINAL_GEOMETRY:-}" \
     --setenv=PATH="$PATH" \

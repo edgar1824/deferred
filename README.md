@@ -37,8 +37,8 @@ session; only flagged.
 
 - `bash`, `jq`, and the **`claude`** CLI ([Claude Code](https://claude.com/claude-code)) on `$PATH`
 - *optional:* `systemd --user` (for the daily timer); a notification daemon +
-  `notify-send` (libnotify) for the ping; `xdg-open`; VS Code (`code`) for rendered
-  Markdown in the notification
+  `notify-send` (libnotify) for the ping; `xdg-open`; an editor for the
+  notification's Markdown — VS Code, JetBrains, or any other (see `deferred editor`)
 
 ## Install
 
@@ -61,6 +61,7 @@ deferred <project>            # …by name
 deferred <project> --probe    # live read-only probe of one project
 deferred <project> verify <n> # tick item <n> verified  (also: reopen / rm <n>)
 deferred notify-test          # preview the desktop notification
+deferred editor jetbrains     # editor the notification opens docs in (also: vscode / webstorm / reset)
 deferred list                 # registered projects
 deferred --help
 ```
@@ -69,6 +70,26 @@ The daily notification has three buttons — **Open report** / **Open ledger**
 (rendered Markdown) and **Open terminal** (a shell in the repo that runs
 `deferred <project>`). It fires at `critical` urgency when something is actionable so it
 stays on screen until you act.
+
+### Choosing the editor
+
+The report/ledger buttons open in **VS Code** by default (auto-detected — it renders
+Markdown via an editor association). Prefer something else? `deferred editor <name>`
+persists the choice:
+
+```bash
+deferred editor jetbrains   # first JetBrains IDE on $PATH (idea/webstorm/pycharm/…)
+deferred editor webstorm    # a specific launcher (or: subl, zed, an absolute path)
+deferred editor             # show the current setting
+deferred editor reset       # back to auto
+```
+
+JetBrains renders `.md` through its bundled Markdown preview, so no setup beyond the
+launcher (JetBrains Toolbox → *Settings → Generate shell scripts* installs `webstorm`,
+`idea`, etc. into `~/.local/bin`). The choice is stored in `config.env` — the only
+channel that reaches the **scheduled** daily run, since a `systemd --user` service
+doesn't inherit your shell environment. (Under the hood it sets `DV_OPENER`; you can
+also export that for a one-off, e.g. `DV_OPENER=idea deferred notify-test`.)
 
 ## Connect a project
 
@@ -110,6 +131,7 @@ hostile agent. For a hard guarantee, drop `Bash` from `allowedTools` (probes tha
 | `DV_MODEL` | `claude-sonnet-4-6` | model used for the probe |
 | `DV_NOTIFY_WAIT` | `3600` | seconds the notification click-handler stays alive (`deferred notify-test` uses 300) |
 | `DV_NOTIFY_CMD` | `deferred <project>` | command the *Open terminal* button runs (`:` for a bare shell) |
+| `DV_OPENER` | auto (VS Code) | editor the *report* / *ledger* buttons open in (`deferred editor` persists it) |
 | `DV_TERMINAL` | auto-detected | terminal emulator |
 | `DV_TERMINAL_GEOMETRY` | `120x36` | terminal window size |
 | `DV_HOME` | the repo dir | override the install location |
@@ -126,7 +148,8 @@ hostile agent. For a hard guarantee, drop `Bash` from `allowedTools` (probes tha
 | `readonly-guard.sh` | the `PreToolUse` deny hook |
 | `readonly-settings.json.tmpl` | template wiring the guard hook (install generates the real file) |
 | `registry.example.json` | sample registry (install copies it to `registry.json`) |
+| `config.example.env` | sample preferences (DV_* knobs; copy to `config.env` or use `deferred editor`) |
 | `install.sh` | setup script |
 
 Runtime artifacts (`last-run.md`, `logs/`) and machine-local config (`registry.json`,
-`readonly-settings.json`) are git-ignored.
+`readonly-settings.json`, `config.env`) are git-ignored.

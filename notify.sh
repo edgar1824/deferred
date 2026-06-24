@@ -36,11 +36,13 @@ open_path() { [[ -n "$1" ]] && timeout 20 "$OPENER" "$1" >/dev/null 2>&1 </dev/n
 # Open a markdown/text file in a TEXT EDITOR, not the `.md` default app — that
 # default is often an office suite (OnlyOffice/LibreOffice) that rejects Markdown
 # with "file format not supported". Route via the text/plain handler instead.
-# Honors DV_OPENER when set so the dispatch tests can still intercept.
+# DV_OPENER (set by `deferred editor`, e.g. a JetBrains launcher) is an explicit
+# override tried first; if it fails (not on $PATH, non-zero exit) we fall through
+# to the cascade below so the doc still opens.
 open_doc() {
   local f="$1" deskid ed
   [[ -n "$f" ]] || return
-  if [[ -n "${DV_OPENER:-}" ]]; then timeout 20 "$DV_OPENER" "$f" >/dev/null 2>&1; return; fi
+  if [[ -n "${DV_OPENER:-}" ]]; then timeout 30 "$DV_OPENER" "$f" >/dev/null 2>&1 && return; fi
   # Prefer VS Code: the report renders (workbench.editorAssociations routes
   # last-run.md → the markdown preview editor); the ledger opens as editable
   # source. Instant when a VS Code window is already open.
